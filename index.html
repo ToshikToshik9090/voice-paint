@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Voice Paint</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="theme-color" content="#faf7f2">
+<meta name="robots" content="noindex">
+<style>
+  :root {
+    --paper: #faf7f2;
+    --ink: #1f1c18;
+    --ink-soft: rgba(31, 28, 24, 0.62);
+    --panel: rgba(255, 255, 255, 0.72);
+    --panel-border: rgba(31, 28, 24, 0.10);
+    --accent: #1f1c18;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--paper); color: var(--ink);
+    font-family: var(--font); font-size: 13px; line-height: 1.35;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #paint { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: none; }
+  #ring {
+    position: fixed; left: 0; top: 0; width: 20px; height: 20px; border-radius: 50%;
+    pointer-events: none; border: 1px solid rgba(31, 28, 24, 0.55);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.7), inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+    will-change: transform, width, height; display: none;
+  }
+  .panel {
+    position: fixed; z-index: 5;
+    background: var(--panel); border: 1px solid var(--panel-border); border-radius: 14px;
+    -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2);
+    box-shadow: 0 4px 18px rgba(31, 28, 24, 0.08);
+    padding: 10px 12px;
+  }
+  #top {
+    position: fixed; z-index: 5; left: 12px; right: 12px; top: 12px; display: none;
+    justify-content: space-between; align-items: flex-start; gap: 10px; pointer-events: none;
+  }
+  #top .panel { position: static; pointer-events: auto; }
+  #info { width: 220px; flex: none; }
+  #controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+  #palette { left: 50%; bottom: 12px; transform: translateX(-50%); display: none; gap: 6px; padding: 8px; max-width: calc(100vw - 24px); overflow-x: auto; }
+  body.running #top, body.running #palette { display: flex; }
+  body.running #ring { display: block; }
+
+  .row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 6px; }
+  .row .value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .label { color: var(--ink-soft); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; }
+  .value { font-weight: 600; }
+  #meter { position: relative; height: 12px; border-radius: 6px; background: rgba(31, 28, 24, 0.08); overflow: hidden; }
+  #meterFill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 6px; }
+  #meterTick { position: absolute; top: 0; bottom: 0; left: 6%; width: 1px; background: rgba(31, 28, 24, 0.35); }
+  #speechStatus {
+    font: inherit; color: var(--ink-soft); background: none; border: 0; padding: 0; cursor: default; text-align: right;
+  }
+  #speechStatus .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #b9b3aa; margin-right: 6px; vertical-align: 1px; }
+  #speechStatus.on .dot { background: #4aa36a; }
+  #demoHint { margin-top: 8px; color: var(--ink-soft); font-size: 12px; display: none; }
+  body.demo #demoHint { display: block; }
+
+  button, .btn {
+    font: inherit; color: var(--ink); background: rgba(255, 255, 255, 0.6);
+    border: 1px solid var(--panel-border); border-radius: 10px; padding: 6px 11px; cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  button:hover { background: rgba(255, 255, 255, 0.95); }
+  button:focus-visible, input:focus-visible { outline: 2px solid #3b6fe0; outline-offset: 2px; }
+  button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .seg { display: inline-flex; border: 1px solid var(--panel-border); border-radius: 10px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: transparent; padding: 6px 10px; }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  .slider { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-soft); }
+  .slider input { width: 96px; accent-color: #1f1c18; }
+
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px 6px 7px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.55); border: 1px solid transparent; white-space: nowrap; flex: none;
+  }
+  .chip .sw { width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(31, 28, 24, 0.18); }
+  .chip .key { color: var(--ink-soft); font-size: 10px; }
+  .chip[aria-pressed="true"] { background: #fff; border-color: var(--ink); box-shadow: 0 1px 6px rgba(31, 28, 24, 0.18); }
+  .chip[aria-pressed="true"], .chip[aria-pressed="true"] .key { color: var(--ink); }
+
+  #overlay {
+    position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 24px;
+    background: rgba(250, 247, 242, 0.88); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  }
+  body.running #overlay { display: none; }
+  .card { text-align: center; max-width: 420px; }
+  .card h1 { font-size: 40px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 10px; }
+  .card p { color: var(--ink-soft); font-size: 16px; margin: 0 0 26px; }
+  .card .big {
+    font-size: 17px; font-weight: 600; padding: 15px 30px; border-radius: 999px; background: var(--ink); color: #fff; border: 0;
+    box-shadow: 0 6px 22px rgba(31, 28, 24, 0.25);
+  }
+  .card .big:hover { background: #000; }
+  .card .alt { margin-top: 14px; background: transparent; }
+  #micError { display: none; margin: 0 0 14px; color: #a1362b; font-size: 14px; }
+  #overlay.failed #micError { display: block; }
+  #tryDemo { display: none; }
+  #overlay.failed #tryDemo { display: inline-block; }
+  .overlay-lang { position: absolute; right: 16px; top: 16px; }
+
+  @media (max-width: 760px) {
+    #top { flex-direction: column; align-items: stretch; gap: 8px; }
+    #info { width: auto; padding: 8px 10px; }
+    #info .rows { display: flex; flex-wrap: wrap; column-gap: 16px; }
+    #info .row { justify-content: flex-start; }
+    #controls { justify-content: flex-start; gap: 6px; padding: 8px; }
+    #controls button { padding: 5px 9px; }
+    .slider input { width: 80px; }
+    #palette { left: 12px; right: 12px; transform: none; flex-wrap: wrap; justify-content: center; overflow: visible; }
+    .chip { padding: 4px; }
+    .chip .sw { width: 24px; height: 24px; }
+    .chip .lbl, .chip .key { display: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="paint"></canvas>
+<div id="ring"></div>
+
+<div id="top">
+<div id="info" class="panel">
+  <div id="meter"><div id="meterFill"></div><div id="meterTick"></div></div>
+  <div class="rows">
+  <div class="row"><span class="label" data-i18n="color">Color</span><span class="value" id="colorName">-</span></div>
+  <div class="row"><span class="label" data-i18n="heard">Heard</span><span class="value" id="lastWord">-</span></div>
+  <div class="row"><span class="label" data-i18n="speech">Speech</span><button id="speechStatus" type="button"><span class="dot"></span><span id="speechText"></span></button></div>
+  </div>
+  <div id="demoHint" data-i18n="demoHint"></div>
+</div>
+
+<div id="controls" class="panel">
+  <button id="btnClear" type="button" data-i18n="clear">Clear</button>
+  <button id="btnSave" type="button" data-i18n="save">Save PNG</button>
+  <div class="seg" role="group" aria-label="Language">
+    <button id="langEn" type="button" aria-pressed="true">EN</button>
+    <button id="langRu" type="button" aria-pressed="false">RU</button>
+  </div>
+  <button id="btnPitch" type="button" aria-pressed="false" data-i18n="pitch">Color by pitch</button>
+  <label class="slider"><span data-i18n="sensitivity">Sensitivity</span><input id="sens" type="range" min="6" max="30" step="1" value="12"></label>
+</div>
+</div>
+
+<div id="palette" class="panel" role="group" aria-label="Palette"></div>
+
+<div id="overlay">
+  <div class="seg overlay-lang" role="group" aria-label="Language">
+    <button id="olangEn" type="button" aria-pressed="true">EN</button>
+    <button id="olangRu" type="button" aria-pressed="false">RU</button>
+  </div>
+  <div class="card">
+    <h1>Voice Paint</h1>
+    <p data-i18n="hint">Say a color and sing. Quiet is soft, loud is vivid.</p>
+    <div id="micError"></div>
+    <button id="btnStart" class="big" type="button" data-i18n="start">Turn on microphone</button><br>
+    <button id="tryDemo" class="alt" type="button" data-i18n="tryDemo">Try without mic</button>
+  </div>
+</div>
+
+<script>
+(function () {
+'use strict';
+
+/* ---------- strings ---------- */
+var STR = {
+  en: {
+    hint: 'Say a color and sing. Quiet is soft, loud is vivid.',
+    start: 'Turn on microphone', tryDemo: 'Try without mic',
+    micDenied: 'Microphone access was denied. Allow it in the browser, or try without a mic.',
+    micMissing: 'Microphone is not available here (needs HTTPS or localhost, and a device).',
+    clear: 'Clear', save: 'Save PNG', pitch: 'Color by pitch', sensitivity: 'Sensitivity',
+    color: 'Color', heard: 'Heard', speech: 'Speech',
+    listening: 'listening', off: 'speech off', unsupported: 'not supported in this browser',
+    demoHint: 'Demo: hold Space, the mouse button or a finger to make sound.',
+    pitchName: 'by pitch',
+    names: { red: 'Red', orange: 'Orange', yellow: 'Yellow', green: 'Green', cyan: 'Cyan', blue: 'Blue', purple: 'Purple', pink: 'Pink', brown: 'Brown', white: 'White', black: 'Black' }
+  },
+  ru: {
+    hint: 'Скажи цвет и пой. Тихо — нежно, громко — ярко.',
+    start: 'Включить микрофон', tryDemo: 'Попробовать без микрофона',
+    micDenied: 'Доступ к микрофону запрещён. Разреши его в браузере или попробуй без микрофона.',
+    micMissing: 'Микрофон здесь недоступен (нужен HTTPS или localhost и устройство).',
+    clear: 'Очистить', save: 'Сохранить PNG', pitch: 'Цвет по высоте тона', sensitivity: 'Чувствительность',
+    color: 'Цвет', heard: 'Слышу', speech: 'Речь',
+    listening: 'слушаю', off: 'речь выключена', unsupported: 'не поддерживается в этом браузере',
+    demoHint: 'Демо: удерживай пробел, кнопку мыши или палец, чтобы «звучать».',
+    pitchName: 'по тону',
+    names: { red: 'Красный', orange: 'Оранжевый', yellow: 'Жёлтый', green: 'Зелёный', cyan: 'Голубой', blue: 'Синий', purple: 'Фиолетовый', pink: 'Розовый', brown: 'Коричневый', white: 'Белый', black: 'Чёрный' }
+  }
+};
+
+/* ---------- colors ---------- */
+var COLORS = [
+  { name: 'red',    hue: 2,   en: ['red'],                  ru: ['красн'] },
+  { name: 'orange', hue: 26,  en: ['orange'],               ru: ['оранж'] },
+  { name: 'yellow', hue: 50,  en: ['yellow'],               ru: ['желт'] },
+  { name: 'green',  hue: 130, en: ['green'],                ru: ['зелен'] },
+  { name: 'cyan',   hue: 185, en: ['cyan', 'turquoise'],    ru: ['голуб', 'бирюз'] },
+  { name: 'blue',   hue: 222, en: ['blue'],                 ru: ['син'] },
+  { name: 'purple', hue: 275, en: ['purple', 'violet'],     ru: ['фиолет'] },
+  { name: 'pink',   hue: 335, en: ['pink'],                 ru: ['розов'] },
+  { name: 'brown',  hue: 25,  en: ['brown'],                ru: ['коричнев'] },
+  { name: 'white',  hue: 40,  en: ['white'],                ru: ['бел'] },
+  { name: 'black',  hue: 0,   en: ['black'],                ru: ['черн'] }
+];
+var COLOR_BY_NAME = {};
+COLORS.forEach(function (c) { COLOR_BY_NAME[c.name] = c; });
+
+function matchToken(tok) {
+  var i, j, c;
+  for (i = 0; i < COLORS.length; i++) {
+    c = COLORS[i];
+    if (c.en.indexOf(tok) !== -1) return c.name;
+    for (j = 0; j < c.ru.length; j++) if (tok.indexOf(c.ru[j]) === 0) return c.name;
+  }
+  return null;
+}
+// Returns the LAST color word in text: {name, word, index} or null.
+function parseDetail(text) {
+  if (!text) return null;
+  var norm = String(text).toLowerCase().replace(/ё/g, 'е');
+  var toks = norm.split(/[^\p{L}]+/u);
+  for (var i = toks.length - 1; i >= 0; i--) {
+    if (!toks[i]) continue;
+    var n = matchToken(toks[i]);
+    if (n) return { name: n, word: toks[i], index: i };
+  }
+  return null;
+}
+function parseColor(text) { var d = parseDetail(text); return d ? d.name : null; }
+
+/* ---------- helpers ---------- */
+function $(id) { return document.getElementById(id); }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function clamp(x, a, b) { return x < a ? a : (x > b ? b : x); }
+function hsla(h, s, l, a) { return 'hsla(' + h.toFixed(1) + ',' + s.toFixed(1) + '%,' + l.toFixed(1) + '%,' + a.toFixed(3) + ')'; }
+
+/* ---------- state ---------- */
+var SILENCE = 0.06;
+var st = {
+  started: false, mode: 'mic', speech: 'off', lang: (navigator.language || 'en').toLowerCase().indexOf('ru') === 0 ? 'ru' : 'en',
+  colorName: 'red', pitchMode: false, pitchHue: 200,
+  level: 0, override: null,
+  x: 0, y: 0, px: 0, py: 0, radius: 10, swell: 0, ax: 0, ay: 0, dwell: 0,
+  held: false, spaceHeld: false, demoLevel: 0, active: false, peak: 0,
+  ceilDb: -12, floorDb: -60, calibrating: false, calibStart: 0,
+  lastWord: '-'
+};
+var dpr = 1, W = 0, H = 0, bw = 0, bh = 0;
+// Extension points for lessons.js. A throwing hook must never break painting.
+var hooks = { start: null, stamp: null, frame: null, resize: null, clear: null, lang: null, overlay: null, gate: null };
+function callHook(name, a, b, c, d, e) {
+  var fn = hooks[name];
+  if (typeof fn !== 'function') return undefined;
+  try { return fn(a, b, c, d, e); } catch (err) { if (window.console) console.error('voicePaint hook "' + name + '" failed', err); return undefined; }
+}
+
+/* ---------- canvas ---------- */
+var canvas = $('paint');
+var ctx = canvas.getContext('2d');
+var PAPER = '#faf7f2';
+
+function fillPaper() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
+// The bitmap never shrinks: it keeps the largest CSS size ever seen (bw x bh),
+// anchored top-left; the window clips it. W x H is the visible viewport.
+function resize() {
+  var nw = Math.max(1, window.innerWidth), nh = Math.max(1, window.innerHeight);
+  var ndpr = Math.min(window.devicePixelRatio || 1, 2);
+  var first = (W === 0);
+  W = nw; H = nh;
+  var nbw = Math.max(bw, W), nbh = Math.max(bh, H);
+  if (first || nbw !== bw || nbh !== bh || ndpr !== dpr) {
+    var old = null, oldDpr = dpr;
+    if (!first && canvas.width > 1 && canvas.height > 1) {
+      old = document.createElement('canvas');
+      old.width = canvas.width; old.height = canvas.height;
+      old.getContext('2d').drawImage(canvas, 0, 0);
+    }
+    bw = nbw; bh = nbh; dpr = ndpr;
+    canvas.width = Math.round(bw * dpr);
+    canvas.height = Math.round(bh * dpr);
+    fillPaper();
+    if (old) {
+      // keep drawing at the same CSS-pixel scale, anchored top-left (no stretching)
+      var k = dpr / oldDpr;
+      ctx.drawImage(old, 0, 0, old.width * k, old.height * k);
+    }
+  }
+  canvas.style.width = bw + 'px';
+  canvas.style.height = bh + 'px';
+  if (first) { st.x = st.px = st.ax = W / 2; st.y = st.py = st.ay = H / 2; }
+  else { st.x = clamp(st.x, 0, W); st.y = clamp(st.y, 0, H); st.px = st.x; st.py = st.y; }
+  callHook('resize', W, H, dpr);
+}
+window.addEventListener('resize', resize);
+resize();
+
+/* ---------- pointer ---------- */
+// st.active = the brush is on the canvas right now. Mouse/pen: hovering the
+// canvas. Touch: only between pointerdown on the canvas and its up/cancel.
+var downId = null; // pointerId of the pointer currently pressed on the canvas
+function setPos(e) { st.x = clamp(e.clientX, 0, W); st.y = clamp(e.clientY, 0, H); }
+function resetStroke() { st.px = st.x; st.py = st.y; st.swell = 0; st.dwell = 0; st.ax = st.x; st.ay = st.y; st.peak = 0; }
+function activate() { if (!st.active) { st.active = true; resetStroke(); } }
+function deactivate() { st.active = false; }
+window.addEventListener('pointermove', function (e) {
+  if (downId !== null && e.pointerId !== downId) return;
+  if (e.target === canvas || (downId !== null && e.pointerId === downId)) {
+    setPos(e);
+    if (e.pointerType !== 'touch') activate();
+  } else if (e.pointerType !== 'touch') {
+    deactivate();
+  }
+});
+window.addEventListener('pointerdown', function (e) {
+  ensureAudio();
+  if (e.target !== canvas || downId !== null) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  setPos(e);
+  downId = e.pointerId; st.held = true;
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  if (!st.active || e.pointerType === 'touch') resetStroke();
+  st.active = true;
+});
+function onPointerUp(e) {
+  if (downId === null || e.pointerId !== downId) return;
+  downId = null; st.held = false;
+  setPos(e);
+  if (e.pointerType !== 'mouse') { deactivate(); return; } // touch and pen: pen hover re-activates via pointermove
+  if (document.elementFromPoint(e.clientX, e.clientY) !== canvas) deactivate();
+}
+window.addEventListener('pointerup', onPointerUp);
+window.addEventListener('pointercancel', onPointerUp);
+document.documentElement.addEventListener('pointerleave', function (e) { if (e.pointerType !== 'touch' && downId === null) deactivate(); });
+document.documentElement.addEventListener('mouseout', function (e) { if (!e.relatedTarget && downId === null) deactivate(); });
+window.addEventListener('blur', function () { st.held = false; st.spaceHeld = false; downId = null; deactivate(); });
+canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+// Position the brush from a start-button click so the user can paint without moving the mouse.
+function clickInfo(e) { return { x: e.clientX, y: e.clientY, pt: e.pointerType, detail: e.detail }; }
+function initPointerFromClick(info) {
+  st.x = clamp(info.x || 0, 0, W); st.y = clamp(info.y || 0, 0, H);
+  st.active = info.pt !== 'touch' && info.detail !== 0 && document.elementFromPoint(info.x, info.y) === canvas;
+  resetStroke();
+}
+
+/* ---------- audio ---------- */
+var audioCtx = null, analyser = null, stream = null, timeBuf = null;
+
+// Resume a suspended/interrupted context; a rejected resume() is ignored (we retry on the next event).
+function ensureAudio() {
+  if (!audioCtx || audioCtx.state === 'running' || audioCtx.state === 'closed' || !audioCtx.resume) return;
+  try {
+    var p = audioCtx.resume();
+    if (p && typeof p.catch === 'function') p.catch(function () {});
+  } catch (err) {}
+}
+window.addEventListener('focus', ensureAudio);
+
+function startAudio() {
+  var s = null, ac = null;
+  return Promise.resolve().then(function () {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw { name: 'Unavailable' };
+    return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  }).then(function (got) {
+    s = got;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) throw { name: 'Unavailable' };
+    ac = new AC();
+    var src = ac.createMediaStreamSource(s);
+    var an = ac.createAnalyser();
+    an.fftSize = 2048;
+    an.smoothingTimeConstant = 0;
+    src.connect(an); // deliberately not connected to destination
+    stream = s; audioCtx = ac; analyser = an;
+    timeBuf = new Float32Array(an.fftSize);
+    ac.onstatechange = ensureAudio;
+    ensureAudio();
+    resetFloorBuckets();
+    st.calibrating = true; st.calibStart = performance.now();
+  }).catch(function (err) {
+    if (s) { try { s.getTracks().forEach(function (t) { t.stop(); }); } catch (e1) {} }
+    if (ac) { try { ac.onstatechange = null; var cp = ac.close(); if (cp && cp.catch) cp.catch(function () {}); } catch (e2) {} }
+    stream = null; audioCtx = null; analyser = null; timeBuf = null;
+    st.calibrating = false;
+    throw err;
+  });
+}
+// Stop the current mic stream and close its context (used when the mic start is abandoned).
+function releaseAudio() {
+  if (stream) { try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e1) {} }
+  if (audioCtx) { try { audioCtx.onstatechange = null; var cp = audioCtx.close(); if (cp && cp.catch) cp.catch(function () {}); } catch (e2) {} }
+  stream = null; audioCtx = null; analyser = null; timeBuf = null;
+  st.calibrating = false;
+}
+
+// Noise floor = sliding minimum over 40 buckets of 250 ms (10 s) + 6 dB.
+var NB = 40, NB_MS = 250, floorBuckets = new Float32Array(NB), bIdx = 0, bT = 0;
+function resetFloorBuckets() { for (var i = 0; i < NB; i++) floorBuckets[i] = Infinity; bIdx = 0; bT = 0; }
+resetFloorBuckets();
+function pushFloorSample(db, now) {
+  if (!bT) bT = now;
+  if (now - bT > NB_MS * NB) { resetFloorBuckets(); bT = now; }
+  while (now - bT >= NB_MS) { bIdx = (bIdx + 1) % NB; floorBuckets[bIdx] = Infinity; bT += NB_MS; }
+  if (db < floorBuckets[bIdx]) floorBuckets[bIdx] = db;
+}
+// Uses the second-lowest bucket once 4+ buckets are filled, so one freak quiet
+// frame (mic warm-up, a dropout) cannot hold the floor down for 10 s.
+function floorTarget() {
+  var m1 = Infinity, m2 = Infinity, filled = 0, v;
+  for (var i = 0; i < NB; i++) {
+    v = floorBuckets[i];
+    if (v === Infinity) continue;
+    filled++;
+    if (v < m1) { m2 = m1; m1 = v; } else if (v < m2) m2 = v;
+  }
+  if (!filled) return null;
+  return clamp((filled >= 4 ? m2 : m1) + 6, -75, -35);
+}
+
+function measure(dt) {
+  if (st.mode === 'demo') {
+    var on = st.held || st.spaceHeld;
+    st.demoLevel = on ? Math.min(1, st.demoLevel + dt / 1.5) : Math.max(0, st.demoLevel - dt / 0.5);
+    return st.demoLevel;
+  }
+  if (!analyser) { st.measured = 0; return 0; }
+  // Not running (suspended/interrupted): never read a stale buffer.
+  var db = -200, valid = false, n = timeBuf.length, i;
+  if (audioCtx && audioCtx.state === 'running') {
+    analyser.getFloatTimeDomainData(timeBuf);
+    var sum = 0;
+    for (i = 0; i < n; i++) sum += timeBuf[i] * timeBuf[i];
+    db = 20 * Math.log10(Math.sqrt(sum / n) + 1e-9);
+    valid = db >= -100; // below that: digital silence, not a real noise floor
+  }
+  var now = performance.now();
+  // The first 300 ms after mic start can hold a half-filled buffer: do not seed the floor with it.
+  if (valid && !(st.calibrating && now - st.calibStart < 300)) pushFloorSample(db, now);
+  if (st.calibrating) {
+    // Short phase with level forced to 0: it only seeds the buckets.
+    var el = now - st.calibStart, ft0 = floorTarget();
+    if ((el >= 800 && ft0 !== null) || el >= 3000) {
+      st.floorDb = ft0 !== null ? ft0 : -60;
+      st.calibrating = false;
+    }
+    st.measured = 0;
+    return 0;
+  }
+  if (!(audioCtx && audioCtx.state === 'running')) { st.measured = 0; return 0; }
+  var raw = 0;
+  if (valid) {
+    var ft = floorTarget();
+    if (ft !== null) st.floorDb += (ft - st.floorDb) * (1 - Math.exp(-dt / (ft < st.floorDb ? 0.3 : 2)));
+    st.floorDb = clamp(st.floorDb, -75, -35);
+    var ceil = Math.max(st.ceilDb, st.floorDb + 8);
+    raw = clamp((db - st.floorDb) / (ceil - st.floorDb), 0, 1);
+  }
+  var k = 1 - Math.exp(-dt / (raw > st.measured ? 0.024 : 0.13));
+  st.measured += (raw - st.measured) * k;
+  return st.measured;
+}
+st.measured = 0;
+
+/* pitch (autocorrelation on the same buffer) */
+var pitchBuf = null;
+function detectPitch() {
+  var sr = audioCtx.sampleRate, n = timeBuf.length;
+  var minLag = Math.floor(sr / 800), maxLag = Math.min(Math.ceil(sr / 80), n >> 1);
+  var Wn = Math.min(1024, n - maxLag - 1);
+  if (Wn < 256) return 0;
+  var r0 = 0, i, lag;
+  for (i = 0; i < Wn; i++) r0 += timeBuf[i] * timeBuf[i];
+  if (r0 < 1e-7) return 0;
+  if (!pitchBuf || pitchBuf.length < maxLag + 2) pitchBuf = new Float32Array(maxLag + 2);
+  var c = pitchBuf, best = 0, lo = Math.max(1, minLag - 1);
+  c[maxLag + 1] = 0;
+  for (lag = lo; lag <= maxLag + 1 && lag < n - Wn; lag++) {
+    var s = 0, e = 0;
+    for (i = 0; i < Wn; i++) { var v = timeBuf[i + lag]; s += timeBuf[i] * v; e += v * v; }
+    var cc = s / Math.sqrt(r0 * e + 1e-12);
+    c[lag] = cc;
+    if (lag >= minLag && lag <= maxLag && cc > best) best = cc;
+  }
+  if (best < 0.6) return 0;
+  for (lag = minLag; lag <= maxLag; lag++) {
+    if (c[lag] >= 0.9 * best && c[lag] >= c[lag - 1] && c[lag] >= c[lag + 1]) return sr / lag;
+  }
+  return 0;
+}
+
+/* ---------- paint mapping ---------- */
+function colorParams(L) {
+  var name = st.colorName, c = COLOR_BY_NAME[name], h, s, l;
+  if (st.pitchMode) { return { h: st.pitchHue, s: lerp(35, 100, L), l: lerp(84, 50, L) }; }
+  if (name === 'white') return { h: 40, s: lerp(18, 0, L), l: lerp(90, 100, L) };
+  if (name === 'black') return { h: 0, s: 0, l: lerp(78, 0, L) };
+  if (name === 'brown') return { h: 25, s: lerp(25, 70, L), l: lerp(78, 30, L) };
+  h = c.hue; s = lerp(35, 100, L); l = lerp(84, 50, L);
+  return { h: h, s: s, l: l };
+}
+function baseRadius(L) { return lerp(10, 70, Math.pow(L, 1.3)); }
+
+// L drives opacity and edge hardness; Lc (a peak-hold of L, decaying 0.8/s) drives the
+// hue's saturation/lightness. The frame loop also stops painting while L < 0.6 * peak
+// (the release phase), so the fading tail of a scream never washes a vivid flood
+// with the pastel version of the same color.
+function stamp(x, y, r, L, alphaScale, Lc) {
+  var p = colorParams(Lc === undefined ? L : Lc);
+  var a = clamp(lerp(0.04, 0.65, Math.pow(L, 1.5)) * alphaScale, 0, 0.95);
+  var inner = 0.6 * L;
+  var g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, hsla(p.h, p.s, p.l, a));
+  if (inner > 0.001) g.addColorStop(inner, hsla(p.h, p.s, p.l, a));
+  g.addColorStop(1, hsla(p.h, p.s, p.l, 0));
+  ctx.fillStyle = g;
+  ctx.fillRect(x - r, y - r, r * 2, r * 2);
+}
+
+/* ---------- speech ---------- */
+var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+var rec = null, wantSpeech = false, speechPaused = false, endTimes = [], restartTimer = null, lastApplied = '';
+var failCount = 0, recStartAt = 0, sessErr = false; // consecutive failed sessions, last start time, error seen in this session
+
+function speechAllowed() { return st.started && st.mode === 'mic'; }
+function giveUpSpeech() { wantSpeech = false; st.speech = 'off'; clearTimeout(restartTimer); }
+// Delay before the next try: 300, 600, 1200, 2400 ms for 0..3 consecutive failures.
+function scheduleRestart() {
+  clearTimeout(restartTimer);
+  restartTimer = setTimeout(launchRec, 300 * Math.pow(2, Math.min(3, failCount)));
+}
+function noteLaunchFailure() {
+  failCount++;
+  if (failCount >= 4) { giveUpSpeech(); return; }
+  scheduleRestart();
+}
+
+function launchRec() {
+  clearTimeout(restartTimer);
+  if (!wantSpeech || speechPaused || !SR || !speechAllowed()) return;
+  try {
+    if (!rec) {
+      rec = new SR();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.onstart = function () { st.speech = 'listening'; lastApplied = ''; recStartAt = Date.now(); };
+      rec.onresult = onSpeechResult;
+      rec.onerror = function (e) {
+        var err = e && e.error;
+        if (err === 'not-allowed' || err === 'service-not-allowed') { wantSpeech = false; st.speech = 'off'; }
+        else if (err !== 'no-speech' && err !== 'aborted') sessErr = true;
+      };
+      rec.onend = function () {
+        st.speech = 'off'; // goes back to 'listening' on the next onstart
+        if (!wantSpeech || speechPaused) return;
+        var now = Date.now();
+        if (sessErr || now - recStartAt < 1000) failCount++;
+        sessErr = false;
+        endTimes.push(now);
+        endTimes = endTimes.filter(function (t) { return now - t <= 10000; });
+        if (endTimes.length > 5 || failCount >= 4) { giveUpSpeech(); return; }
+        scheduleRestart();
+      };
+    }
+    rec.lang = st.lang === 'ru' ? 'ru-RU' : 'en-US';
+    rec.start();
+    recStartAt = Date.now(); sessErr = false;
+  } catch (err) {
+    if (err && err.name === 'InvalidStateError') return; // already started
+    noteLaunchFailure();
+  }
+}
+function startSpeech() {
+  if (!SR) { st.speech = 'unsupported'; return; }
+  if (!speechAllowed()) { st.speech = 'off'; return; }
+  wantSpeech = true; endTimes = []; failCount = 0;
+  launchRec();
+}
+function onSpeechResult(e) {
+  failCount = 0;
+  if (!e || !e.results) return;
+  var found = null, found_i = -1, i, res, d;
+  for (i = e.resultIndex || 0; i < e.results.length; i++) {
+    res = e.results[i];
+    d = parseDetail(res && res[0] ? res[0].transcript : '');
+    if (d) { found = d; found_i = i; } // later result wins
+  }
+  if (!found) return;
+  var key = found_i + ':' + found.index + ':' + found.name;
+  if (key === lastApplied) return;
+  lastApplied = key;
+  st.lastWord = found.word;
+  pickColor(found.name, true); // also leaves pitch mode
+}
+function restartSpeechForLang() {
+  if (!SR || !speechAllowed()) return; // on the start overlay a language switch only changes strings
+  endTimes = []; failCount = 0;
+  if (wantSpeech && rec) { try { rec.abort(); } catch (err) {} }
+  else if (!wantSpeech) startSpeech();
+}
+
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden) {
+    speechPaused = true;
+    clearTimeout(restartTimer);
+    if (rec) { try { rec.abort(); } catch (err) {} }
+  } else {
+    speechPaused = false;
+    ensureAudio();
+    if (wantSpeech) { endTimes = []; failCount = 0; launchRec(); }
+  }
+});
+
+/* ---------- color picking / UI ---------- */
+function pickColor(name, fromUser) {
+  if (!COLOR_BY_NAME[name]) return false;
+  st.colorName = name;
+  if (fromUser) { st.pitchMode = false; syncPitchBtn(); }
+  syncChips();
+  return true;
+}
+
+var palette = $('palette'), chips = {};
+COLORS.forEach(function (c, i) {
+  var b = document.createElement('button');
+  b.type = 'button'; b.className = 'chip'; b.setAttribute('aria-pressed', 'false');
+  var sw = document.createElement('span'); sw.className = 'sw';
+  var p = (function () { var s = st.colorName; st.colorName = c.name; var q = colorParams(0.8); st.colorName = s; return q; })();
+  sw.style.background = hsla(p.h, p.s, p.l, 1);
+  var lb = document.createElement('span'); lb.className = 'lbl';
+  var key = document.createElement('span'); key.className = 'key';
+  key.textContent = i < 9 ? String(i + 1) : (i === 9 ? '0' : '');
+  b.appendChild(sw); b.appendChild(lb); if (key.textContent) b.appendChild(key);
+  b.addEventListener('click', function () { pickColor(c.name, true); b.blur(); });
+  palette.appendChild(b);
+  chips[c.name] = { btn: b, lbl: lb };
+});
+function syncChips() {
+  COLORS.forEach(function (c) {
+    chips[c.name].btn.setAttribute('aria-pressed', (!st.pitchMode && c.name === st.colorName) ? 'true' : 'false');
+  });
+}
+function syncPitchBtn() { $('btnPitch').setAttribute('aria-pressed', st.pitchMode ? 'true' : 'false'); syncChips(); }
+
+function applyLang() {
+  var S = STR[st.lang];
+  document.documentElement.lang = st.lang;
+  var els = document.querySelectorAll('[data-i18n]');
+  for (var i = 0; i < els.length; i++) { var k = els[i].getAttribute('data-i18n'); if (S[k]) els[i].textContent = S[k]; }
+  COLORS.forEach(function (c) { chips[c.name].lbl.textContent = S.names[c.name]; chips[c.name].btn.setAttribute('aria-label', S.names[c.name]); });
+  ['langEn', 'olangEn'].forEach(function (id) { $(id).setAttribute('aria-pressed', st.lang === 'en' ? 'true' : 'false'); });
+  ['langRu', 'olangRu'].forEach(function (id) { $(id).setAttribute('aria-pressed', st.lang === 'ru' ? 'true' : 'false'); });
+  var me = $('micError').getAttribute('data-err');
+  if (me) $('micError').textContent = S[me];
+  callHook('lang', st.lang);
+}
+function setLang(l) {
+  if (l === st.lang) return;
+  st.lang = l; applyLang(); restartSpeechForLang();
+}
+['langEn', 'olangEn'].forEach(function (id) { $(id).addEventListener('click', function () { setLang('en'); }); });
+['langRu', 'olangRu'].forEach(function (id) { $(id).addEventListener('click', function () { setLang('ru'); }); });
+
+function clearAll() { fillPaper(); st.swell = 0; st.peak = 0; callHook('clear'); }
+$('btnClear').addEventListener('click', function () { clearAll(); this.blur(); });
+$('btnSave').addEventListener('click', function () {
+  this.blur();
+  // Export only the visible W x H region (top-left crop of the bitmap). The lesson
+  // outline lives on a separate overlay canvas; bake it into the export.
+  var out = document.createElement('canvas');
+  out.width = Math.min(canvas.width, Math.round(W * dpr));
+  out.height = Math.min(canvas.height, Math.round(H * dpr));
+  var octx = out.getContext('2d');
+  octx.drawImage(canvas, 0, 0, out.width, out.height, 0, 0, out.width, out.height);
+  var ov = callHook('overlay');
+  if (ov && ov.width > 0 && ov.height > 0) octx.drawImage(ov, 0, 0, out.width, out.height);
+  out.toBlob(function (blob) {
+    if (!blob) return;
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = 'voice-paint.png';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  }, 'image/png');
+});
+$('btnPitch').addEventListener('click', function () { st.pitchMode = !st.pitchMode; syncPitchBtn(); this.blur(); });
+$('sens').addEventListener('input', function () { st.ceilDb = -Number(this.value); });
+$('speechStatus').addEventListener('click', function () {
+  if (st.started && st.mode === 'mic' && SR && st.speech === 'off') startSpeech();
+  this.blur();
+});
+
+/* ---------- start / demo ---------- */
+function showRunning() {
+  st.started = true;
+  document.body.classList.add('running');
+  document.body.classList.toggle('demo', st.mode === 'demo');
+  syncChips();
+  if (!rafId) rafId = requestAnimationFrame(frame);
+  callHook('start', st.mode);
+}
+function enterDemo() {
+  st.mode = 'demo';
+  wantSpeech = false; clearTimeout(restartTimer);
+  if (rec) { try { rec.abort(); } catch (err) {} }
+  st.speech = SR ? 'off' : 'unsupported';
+  showRunning();
+}
+$('btnStart').addEventListener('click', function (ev) {
+  var btn = this, info = clickInfo(ev), demoBtn = $('tryDemo'); btn.disabled = true; demoBtn.disabled = true;
+  startAudio().then(function () {
+    if (st.started) { // demo was entered while the mic request was pending: drop the new stream
+      releaseAudio();
+      return;
+    }
+    st.mode = 'mic';
+    showRunning();
+    initPointerFromClick(info);
+    startSpeech();
+  }, function (err) {
+    btn.disabled = false; demoBtn.disabled = false;
+    var denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError' || err.name === 'PermissionDeniedError');
+    var key = denied ? 'micDenied' : 'micMissing';
+    $('micError').setAttribute('data-err', key);
+    $('micError').textContent = STR[st.lang][key];
+    $('overlay').classList.add('failed');
+  });
+});
+$('tryDemo').addEventListener('click', function (ev) {
+  var info = clickInfo(ev);
+  enterDemo();
+  initPointerFromClick(info);
+});
+
+/* ---------- keyboard ---------- */
+window.addEventListener('keydown', function (e) {
+  if (!st.started) return;
+  var t = e.target;
+  if (e.code === 'Space' || e.key === ' ') {
+    if (st.mode === 'demo') { e.preventDefault(); st.spaceHeld = true; }
+    return;
+  }
+  if (t && t.tagName === 'INPUT') return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (/^[0-9]$/.test(e.key)) {
+    var idx = e.key === '0' ? 9 : Number(e.key) - 1;
+    if (COLORS[idx]) pickColor(COLORS[idx].name, true);
+  }
+});
+window.addEventListener('keyup', function (e) {
+  if (e.code === 'Space' || e.key === ' ') { st.spaceHeld = false; if (st.mode === 'demo') e.preventDefault(); }
+});
+
+/* ---------- main loop (single rAF) ---------- */
+var rafId = 0, lastT = 0, pitchTick = 0, gateBlocked = false;
+var meterFill = $('meterFill'), ring = $('ring'), colorNameEl = $('colorName'), lastWordEl = $('lastWord'),
+    speechText = $('speechText'), speechBtn = $('speechStatus');
+
+function frame(t) {
+  rafId = requestAnimationFrame(frame);
+  var dt = lastT ? Math.min(0.05, (t - lastT) / 1000) : 1 / 60;
+  lastT = t;
+
+  // level
+  var measured = measure(dt);
+  var L = st.override !== null ? clamp(st.override, 0, 1) : measured;
+  st.level = L;
+  var painting = L >= SILENCE && st.active;
+  if (painting) {
+    // lessons.js can veto painting (modal open, step transition); no stroke carries across a veto
+    if (callHook('gate') === false) { painting = false; gateBlocked = true; }
+    else if (gateBlocked) { gateBlocked = false; resetStroke(); }
+  }
+  st.peak = Math.max(L, st.peak - dt * 0.8);
+  if (painting && L < 0.6 * st.peak) painting = false; // release phase: no pastel tail
+
+  // pitch -> hue (autocorrelation is costly: every second frame only)
+  if (st.pitchMode && st.mode === 'mic' && analyser && audioCtx && audioCtx.state === 'running' && painting &&((pitchTick++ & 1) === 0)) {
+    var f = detectPitch();
+    if (f > 0) {
+      var target = 300 * clamp(Math.log(f / 80) / Math.log(10), 0, 1);
+      st.pitchHue += (target - st.pitchHue) * 0.2;
+    }
+  }
+
+  // geometry
+  var moved = Math.hypot(st.x - st.px, st.y - st.py);
+  var base = baseRadius(L);
+  var diag = Math.hypot(W, H);
+  // Swell only after the brush has stayed within 8 px of one anchor point for 0.3 s
+  // (i.e. moved slower than about 27 px/s); any faster stroke keeps resetting the
+  // anchor, so it never balloons.
+  if (Math.hypot(st.x - st.ax, st.y - st.ay) <= 8 && painting) st.dwell += dt;
+  else { st.ax = st.x; st.ay = st.y; st.dwell = 0; }
+  var swelling = painting && st.dwell > 0.3;
+  if (swelling) st.swell += Math.pow(L, 2.5) * 1000 * dt;
+  else st.swell -= st.swell * Math.min(1, dt * 12);
+  if (st.swell < 0.5 && !swelling) st.swell = 0;
+  // A big radius has to be sustained by loudness: as the voice fades the swell shrinks with it.
+  st.swell = Math.min(st.swell, diag * L * L);
+  var eff = Math.min(diag, base + st.swell);
+  st.radius = eff;
+
+  // paint
+  if (painting) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip(); // never paint outside the visible viewport
+    var spacing = Math.max(1, eff * 0.25);
+    var n = moved < 0.5 ? 1 : Math.min(40, Math.ceil(moved / spacing));
+    var aScale = clamp(dt * 60, 0.5, 2);
+    var ckey = st.pitchMode ? 'pitch' : st.colorName;
+    for (var i = 1; i <= n; i++) {
+      var k = i / n, sx = lerp(st.px, st.x, k), sy = lerp(st.py, st.y, k);
+      stamp(sx, sy, eff, L, aScale, st.peak);
+      callHook('stamp', sx, sy, eff, ckey, L);
+    }
+    ctx.restore();
+  }
+  st.px = st.x; st.py = st.y;
+
+  // UI
+  var mp = colorParams(L);
+  var ma = 0.3 + 0.7 * L;
+  meterFill.style.width = (L * 100).toFixed(1) + '%';
+  meterFill.style.background = hsla(mp.h, mp.s, mp.l, ma);
+  var S = STR[st.lang];
+  var nm = st.pitchMode ? S.pitchName : S.names[st.colorName];
+  if (colorNameEl.textContent !== nm) colorNameEl.textContent = nm;
+  if (lastWordEl.textContent !== st.lastWord) lastWordEl.textContent = st.lastWord;
+  var stxt = S[st.speech];
+  if (speechText.textContent !== stxt) speechText.textContent = stxt;
+  speechBtn.className = st.speech === 'listening' ? 'on' : '';
+  speechBtn.style.cursor = (st.mode === 'mic' && SR && st.speech === 'off') ? 'pointer' : 'default';
+
+  var d = eff * 2;
+  ring.style.visibility = st.active ? 'visible' : 'hidden';
+  ring.style.width = d.toFixed(1) + 'px';
+  ring.style.height = d.toFixed(1) + 'px';
+  ring.style.transform = 'translate(' + (st.x - eff).toFixed(1) + 'px,' + (st.y - eff).toFixed(1) + 'px)';
+  callHook('frame', dt, L);
+}
+
+/* ---------- test hooks ---------- */
+window.voicePaint = {
+  setLevel: function (x) { st.override = (x === null || x === undefined || isNaN(Number(x))) ? null : clamp(Number(x), 0, 1); },
+  setColor: function (name) { return pickColor(String(name).toLowerCase(), false); },
+  parseColor: parseColor,
+  hooks: hooks,
+  clear: clearAll,
+  getSize: function () { return { w: W, h: H, dpr: dpr }; },
+  setPointer: function (x, y) {
+    if (x === null || x === undefined) { deactivate(); return; }
+    st.x = clamp(Number(x) || 0, 0, W); st.y = clamp(Number(y) || 0, 0, H);
+    st.active = true; resetStroke();
+  },
+  getLang: function () { return st.lang; },
+  isStarted: function () { return st.started; },
+  colorCss: function (name, level) {
+    var s = st.colorName, pm = st.pitchMode, q;
+    if (!COLOR_BY_NAME[name]) return null;
+    st.colorName = name; st.pitchMode = false; q = colorParams(clamp(Number(level) || 0, 0, 1)); st.colorName = s; st.pitchMode = pm;
+    return hsla(q.h, q.s, q.l, 1);
+  },
+  getState: function () {
+    return {
+      level: st.level, color: st.pitchMode ? 'pitch' : st.colorName, speech: st.speech, mode: st.mode,
+      pitchMode: st.pitchMode, x: st.x, y: st.y, radius: st.radius, active: st.active
+    };
+  }
+};
+
+/* ---------- init ---------- */
+if (!SR) st.speech = 'unsupported';
+applyLang();
+syncChips();
+if (location.hash.toLowerCase() === '#demo') enterDemo();
+})();
+</script>
+<script src="lessons.js"></script>
+</body>
+</html>
