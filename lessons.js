@@ -686,11 +686,14 @@ function drawThumb(cv, lesson) {
 
 function renderPicker() {
   if (!pickerEl) return;
+  var micPicker = $('micPicker');
   pickerEl.innerHTML = '';
   var dlg = el('div', 'lp-dlg');
   dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true');
   dlg.appendChild(el('h2', '', tr('pickerTitle')));
   dlg.appendChild(el('p', 'lp-sub', tr('pickerSub')));
+  // The meter panel is inert while this dialog is open, including on first launch.
+  if (micPicker) dlg.appendChild(micPicker);
   if (started && (run || dirty)) dlg.appendChild(el('p', 'lp-note', tr('clearWarn')));
   var grid = el('div', 'lp-grid');
   LESSONS.forEach(function (ls) {
@@ -746,6 +749,8 @@ function openPicker() {
 }
 function closePicker() {
   if (!pickerEl) return;
+  var micPicker = $('micPicker');
+  if (micPicker) $('info').appendChild(micPicker);
   if (pickerEl.parentNode) pickerEl.parentNode.removeChild(pickerEl);
   pickerEl = null;
   afterModalChange(false);

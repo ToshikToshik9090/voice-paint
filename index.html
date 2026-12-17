@@ -63,6 +63,15 @@
   #speechStatus.on .dot { background: #4aa36a; }
   #demoHint { margin-top: 8px; color: var(--ink-soft); font-size: 12px; display: none; }
   body.demo #demoHint { display: block; }
+  #micPicker { margin-bottom: 14px; }
+  #info #micPicker { margin: 8px 0 0; }
+  #micPicker label { display: flex; align-items: center; gap: 8px; }
+  #micSelect { flex: 1; min-width: 0; padding: 5px 6px; text-overflow: ellipsis; }
+  #micNotice { color: #a1362b; font-size: 12px; }
+  @media (min-width: 761px) {
+    #info #micPicker label { display: block; }
+    #info #micSelect { width: 100%; margin-top: 3px; }
+  }
 
   button, .btn {
     font: inherit; color: var(--ink); background: rgba(255, 255, 255, 0.6);
@@ -70,7 +79,7 @@
     transition: background 0.15s, border-color 0.15s;
   }
   button:hover { background: rgba(255, 255, 255, 0.95); }
-  button:focus-visible, input:focus-visible { outline: 2px solid #3b6fe0; outline-offset: 2px; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #3b6fe0; outline-offset: 2px; }
   button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
   .seg { display: inline-flex; border: 1px solid var(--panel-border); border-radius: 10px; overflow: hidden; }
   .seg button { border: 0; border-radius: 0; background: transparent; padding: 6px 10px; }
@@ -92,7 +101,7 @@
     background: rgba(250, 247, 242, 0.88); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
   }
   body.running #overlay { display: none; }
-  .card { text-align: center; max-width: 420px; }
+  .card { text-align: center; min-width: 0; max-width: 420px; }
   .card h1 { font-size: 40px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 10px; }
   .card p { color: var(--ink-soft); font-size: 16px; margin: 0 0 26px; }
   .card .big {
@@ -160,6 +169,10 @@
   <div class="card">
     <h1>Voice Paint</h1>
     <p data-i18n="hint">Say a color and sing. Quiet is soft, loud is vivid.</p>
+    <div id="micPicker" hidden>
+      <label><span class="label" data-i18n="mic">Mic</span><select id="micSelect" class="btn"></select></label>
+      <div id="micNotice" role="status"></div>
+    </div>
     <div id="micError"></div>
     <button id="btnStart" class="big" type="button" data-i18n="start">Turn on microphone</button><br>
     <button id="tryDemo" class="alt" type="button" data-i18n="tryDemo">Try without mic</button>
@@ -175,6 +188,8 @@ var STR = {
   en: {
     hint: 'Say a color and sing. Quiet is soft, loud is vivid.',
     start: 'Turn on microphone', tryDemo: 'Try without mic',
+    mic: 'Mic', micDefault: 'Default', micFailed: 'Could not switch microphones.',
+    micEnded: 'Microphone disconnected. Choose a microphone.',
     micDenied: 'Microphone access was denied. Allow it in the browser, or try without a mic.',
     micMissing: 'Microphone is not available here (needs HTTPS or localhost, and a device).',
     clear: 'Clear', save: 'Save PNG', pitch: 'Color by pitch', sensitivity: 'Sensitivity', size: 'Size',
@@ -187,6 +202,8 @@ var STR = {
   ru: {
     hint: 'Скажи цвет и пой. Тихо — нежно, громко — ярко.',
     start: 'Включить микрофон', tryDemo: 'Попробовать без микрофона',
+    mic: 'Микрофон', micDefault: 'По умолчанию', micFailed: 'Не удалось переключить микрофон.',
+    micEnded: 'Микрофон отключён. Выбери микрофон.',
     micDenied: 'Доступ к микрофону запрещён. Разреши его в браузере или попробуй без микрофона.',
     micMissing: 'Микрофон здесь недоступен (нужен HTTPS или localhost и устройство).',
     clear: 'Очистить', save: 'Сохранить PNG', pitch: 'Цвет по высоте тона', sensitivity: 'Чувствительность', size: 'Толщина',
@@ -359,6 +376,51 @@ function initPointerFromClick(info) {
 
 /* ---------- audio ---------- */
 var audioCtx = null, analyser = null, stream = null, timeBuf = null;
+var micSelect = $('micSelect'), micId = '', mics = [], micListRequest = 0;
+try { micId = localStorage.getItem('voicePaint.mic') || ''; } catch (err) {}
+
+function renderMics() {
+  var S = STR[st.lang];
+  micSelect.length = 0;
+  micSelect.add(new Option(S.micDefault, ''));
+  mics.forEach(function (mic, i) {
+    micSelect.add(new Option(mic.label || S.mic + ' ' + (i + 1), mic.deviceId));
+  });
+  micSelect.value = micId;
+  if (!st.started && micSelect.selectedIndex < 0) micSelect.value = '';
+  if (st.started && !stream) micSelect.selectedIndex = -1;
+  micSelect.title = micSelect.selectedIndex < 0 ? '' : micSelect.options[micSelect.selectedIndex].text;
+  $('micPicker').hidden = st.mode === 'demo' || (!mics.length && (!st.started || !!stream));
+}
+
+// Browsers may withhold device IDs and labels until the first successful capture.
+function refreshMics() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices || st.mode === 'demo') return;
+  var request = ++micListRequest;
+  navigator.mediaDevices.enumerateDevices().then(function (devices) {
+    if (request !== micListRequest) return;
+    mics = devices.filter(function (d) {
+      return d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default';
+    });
+    renderMics();
+  }).catch(function () {}); // The default input still works without a device list.
+}
+
+function micNotice(key) {
+  var notice = $('micNotice');
+  notice.setAttribute('data-i18n', key);
+  notice.textContent = STR[st.lang][key] || '';
+}
+
+micSelect.addEventListener('change', function () {
+  if (!st.started) { micId = this.value; return; }
+  startAudio(this.value).then(restartSpeech, function () {
+    micNotice(stream ? 'micFailed' : 'micEnded');
+  });
+});
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+  navigator.mediaDevices.addEventListener('devicechange', refreshMics);
+}
 
 // Resume a suspended/interrupted context; a rejected resume() is ignored (we retry on the next event).
 function ensureAudio() {
@@ -370,13 +432,29 @@ function ensureAudio() {
 }
 window.addEventListener('focus', ensureAudio);
 
-function startAudio() {
+function openMic(deviceId) {
+  var audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  if (deviceId) audio.deviceId = { exact: deviceId };
+  return navigator.mediaDevices.getUserMedia({ audio: audio });
+}
+
+function startAudio(deviceId) {
   var s = null, ac = null;
+  micSelect.disabled = true;
   return Promise.resolve().then(function () {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw { name: 'Unavailable' };
-    return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    if (st.started || mics.length || !micId) return openMic(deviceId);
+    // If the list is hidden before permission, try the saved ID. It may have expired.
+    deviceId = micId;
+    return openMic(deviceId).catch(function (err) {
+      if (err.name !== 'OverconstrainedError' && err.name !== 'NotFoundError') throw err;
+      deviceId = '';
+      return openMic(deviceId);
+    });
   }).then(function (got) {
     s = got;
+    var track = s.getAudioTracks()[0];
+    if (!track || track.readyState === 'ended') throw { name: 'Unavailable' };
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) throw { name: 'Unavailable' };
     ac = new AC();
@@ -385,24 +463,42 @@ function startAudio() {
     an.fftSize = 2048;
     an.smoothingTimeConstant = 0;
     src.connect(an); // deliberately not connected to destination
+    // Keep the current mic working until the replacement is ready.
+    releaseAudio();
     stream = s; audioCtx = ac; analyser = an;
     timeBuf = new Float32Array(an.fftSize);
     ac.onstatechange = ensureAudio;
     ensureAudio();
+    micNotice('');
+    micId = deviceId;
+    try { localStorage.setItem('voicePaint.mic', micId); } catch (err) {}
+    track.onended = function () {
+      if (stream !== s) return;
+      releaseAudio();
+      giveUpSpeech();
+      if (rec) { try { rec.abort(); } catch (err) {} }
+      micNotice('micEnded');
+      renderMics();
+      refreshMics();
+    };
     resetFloorBuckets();
+    resetStroke();
     st.calibrating = true; st.calibStart = performance.now();
   }).catch(function (err) {
-    if (s) { try { s.getTracks().forEach(function (t) { t.stop(); }); } catch (e1) {} }
-    if (ac) { try { ac.onstatechange = null; var cp = ac.close(); if (cp && cp.catch) cp.catch(function () {}); } catch (e2) {} }
-    stream = null; audioCtx = null; analyser = null; timeBuf = null;
-    st.calibrating = false;
+    closeAudio(s, ac);
     throw err;
+  }).finally(function () {
+    micSelect.disabled = false;
+    renderMics();
+    refreshMics();
   });
 }
-// Stop the current mic stream and close its context (used when the mic start is abandoned).
-function releaseAudio() {
+function closeAudio(stream, audioCtx) {
   if (stream) { try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e1) {} }
   if (audioCtx) { try { audioCtx.onstatechange = null; var cp = audioCtx.close(); if (cp && cp.catch) cp.catch(function () {}); } catch (e2) {} }
+}
+function releaseAudio() {
+  closeAudio(stream, audioCtx);
   stream = null; audioCtx = null; analyser = null; timeBuf = null;
   st.calibrating = false;
 }
@@ -535,7 +631,7 @@ var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 var rec = null, wantSpeech = false, speechPaused = false, endTimes = [], restartTimer = null, lastApplied = '';
 var failCount = 0, recStartAt = 0, sessErr = false; // consecutive failed sessions, last start time, error seen in this session
 
-function speechAllowed() { return st.started && st.mode === 'mic'; }
+function speechAllowed() { return st.started && st.mode === 'mic' && !!stream; }
 function giveUpSpeech() { wantSpeech = false; st.speech = 'off'; clearTimeout(restartTimer); }
 // Delay before the next try: 300, 600, 1200, 2400 ms for 0..3 consecutive failures.
 function scheduleRestart() {
@@ -576,7 +672,8 @@ function launchRec() {
       };
     }
     rec.lang = st.lang === 'ru' ? 'ru-RU' : 'en-US';
-    rec.start();
+    // Browsers supporting start(audioTrack) can share the brush's input.
+    rec.start(stream.getAudioTracks()[0]);
     recStartAt = Date.now(); sessErr = false;
   } catch (err) {
     if (err && err.name === 'InvalidStateError') return; // already started
@@ -605,7 +702,7 @@ function onSpeechResult(e) {
   st.lastWord = found.word;
   pickColor(found.name, true); // also leaves pitch mode
 }
-function restartSpeechForLang() {
+function restartSpeech() {
   if (!SR || !speechAllowed()) return; // on the start overlay a language switch only changes strings
   endTimes = []; failCount = 0;
   if (wantSpeech && rec) { try { rec.abort(); } catch (err) {} }
@@ -665,11 +762,12 @@ function applyLang() {
   ['langRu', 'olangRu'].forEach(function (id) { $(id).setAttribute('aria-pressed', st.lang === 'ru' ? 'true' : 'false'); });
   var me = $('micError').getAttribute('data-err');
   if (me) $('micError').textContent = S[me];
+  renderMics();
   callHook('lang', st.lang);
 }
 function setLang(l) {
   if (l === st.lang) return;
-  st.lang = l; applyLang(); restartSpeechForLang();
+  st.lang = l; applyLang(); restartSpeech();
 }
 ['langEn', 'olangEn'].forEach(function (id) { $(id).addEventListener('click', function () { setLang('en'); }); });
 ['langRu', 'olangRu'].forEach(function (id) { $(id).addEventListener('click', function () { setLang('ru'); }); });
@@ -718,6 +816,7 @@ function showRunning() {
 }
 function enterDemo() {
   st.mode = 'demo';
+  $('micPicker').hidden = true;
   wantSpeech = false; clearTimeout(restartTimer);
   if (rec) { try { rec.abort(); } catch (err) {} }
   st.speech = SR ? 'off' : 'unsupported';
@@ -725,12 +824,13 @@ function enterDemo() {
 }
 $('btnStart').addEventListener('click', function (ev) {
   var btn = this, info = clickInfo(ev), demoBtn = $('tryDemo'); btn.disabled = true; demoBtn.disabled = true;
-  startAudio().then(function () {
+  startAudio(micSelect.value).then(function () {
     if (st.started) { // demo was entered while the mic request was pending: drop the new stream
       releaseAudio();
       return;
     }
     st.mode = 'mic';
+    $('info').appendChild($('micPicker'));
     showRunning();
     initPointerFromClick(info);
     startSpeech();
@@ -757,7 +857,7 @@ window.addEventListener('keydown', function (e) {
     if (st.mode === 'demo') { e.preventDefault(); st.spaceHeld = true; }
     return;
   }
-  if (t && t.tagName === 'INPUT') return;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT')) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (/^[0-9]$/.test(e.key)) {
     var idx = e.key === '0' ? 9 : Number(e.key) - 1;
@@ -900,6 +1000,7 @@ if (!SR) st.speech = 'unsupported';
 applyLang();
 syncChips();
 if (location.hash.toLowerCase() === '#demo') enterDemo();
+else refreshMics();
 })();
 </script>
 <script src="lessons.js"></script>
