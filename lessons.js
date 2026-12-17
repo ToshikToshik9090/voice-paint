@@ -5,7 +5,7 @@ var VP = window.voicePaint;
 if (!VP || !VP.hooks) return;
 
 /* ---------- constants ---------- */
-var COVER_TARGET = 0.85;   // coverage that completes a step
+var COVER_TARGET = 0.94;   // coverage that completes a step (paint is clipped to the region, so a near-full cover is cheap)
 var GRID_LONG = 48;        // cells on the longer side of a region's bounding box
 var FLASH_MS = 700;        // "Done" feedback time
 var HINT_MS = 250;         // min time between hint changes
@@ -24,7 +24,7 @@ var S = {
     step: 'Step {i} of {n}', say: 'Say «{c}» and {v}', hintSay: 'Say «{c}»', louder: 'Louder', quieter: 'Quieter', breath: 'Take a breath, then the next color',
     done: 'Done', skip: 'Skip', exit: 'Exit', results: 'Results',
     complete: 'Lesson complete', score: 'Score', time: 'Time', again: 'Again', other: 'Other lesson',
-    note: 'Save PNG saves the picture together with the outline.', clearWarn: 'Starting a lesson clears the canvas.', flood: 'flood step, not scored',
+    note: 'Save PNG saves the picture together with the outline.', clearWarn: 'Starting a lesson clears the canvas.',
     stepsOne: 'step', stepsMany: 'steps'
   },
   ru: {
@@ -33,7 +33,7 @@ var S = {
     step: 'Шаг {i} из {n}', say: 'Скажи «{c}» и {v}', hintSay: 'Скажи «{c}»', louder: 'Громче', quieter: 'Тише', breath: 'Вдохни, потом следующий цвет',
     done: 'Готово', skip: 'Пропустить', exit: 'Выйти', results: 'Итоги',
     complete: 'Урок пройден', score: 'Точность', time: 'Время', again: 'Ещё раз', other: 'Другой урок',
-    note: 'Кнопка «Сохранить PNG» сохранит картинку вместе с контуром.', clearWarn: 'Урок начинается с чистого листа: текущий рисунок сотрётся.', flood: 'заливка, не учитывается'
+    note: 'Кнопка «Сохранить PNG» сохранит картинку вместе с контуром.', clearWarn: 'Урок начинается с чистого листа: текущий рисунок сотрётся.'
   }
 };
 var COLOR_WORD = {
@@ -51,7 +51,7 @@ var LESSONS = [
     id: 'sunset',
     title: { en: 'Warm-up: Sunset', ru: 'Разминка: закат' },
     regions: [
-      { id: 'sky', d: 'M0 0H1000V1000H0Z', color: 'orange', band: 'loud', background: true,
+      { id: 'sky', d: 'M0 0H1000V1000H0Z', color: 'orange', band: 'loud',
         label: { en: 'Sky', ru: 'Небо' } },
       { id: 'sun', d: 'M330 470A170 170 0 1 0 670 470A170 170 0 1 0 330 470Z', color: 'yellow', band: 'medium',
         label: { en: 'Sun', ru: 'Солнце' } },
@@ -86,7 +86,7 @@ var LESSONS = [
     id: 'devil',
     title: { en: 'Devil with a baby', ru: 'Чёрт с младенцем' },
     regions: [
-      { id: 'glow', d: 'M0 0H1000V1000H0Z', color: 'orange', band: 'loud', background: true,
+      { id: 'glow', d: 'M0 0H1000V1000H0Z', color: 'orange', band: 'loud',
         label: { en: 'Hellfire glow', ru: 'Адское зарево' } },
       { id: 'horns',
         d: 'M395 290C250 270 215 100 405 45C320 110 340 170 470 200Z M605 290C750 270 785 100 595 45C680 110 660 170 530 200Z',
@@ -209,7 +209,6 @@ var css = [
   '.lp-list{margin:0 0 10px;padding:0;list-style:none}',
   '.lp-list li{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid var(--panel-border)}',
   '.lp-list li span:last-child{font-weight:600;white-space:nowrap}',
-  '.lp-list li.bg{color:var(--ink-soft)}',
   '.lp-note{color:var(--ink-soft);font-size:12px;margin:8px 0 12px}',
   '.lp-btns{display:flex;flex-wrap:wrap;gap:8px}',
   '.lp-primary{background:var(--ink);color:#fff;border-color:var(--ink)}',
@@ -368,7 +367,7 @@ function getGrid(reg) {
 }
 
 function markCover(g, cov, x, y, r) {
-  var tx = (x - fit.ox) / fit.s, ty = (y - fit.oy) / fit.s, rr = 0.8 * r / fit.s;
+  var tx = (x - fit.ox) / fit.s, ty = (y - fit.oy) / fit.s, rr = 0.65 * r / fit.s;   // only the well-inked core of a stamp counts as covered
   var i0 = Math.max(0, Math.ceil((tx - rr - g.x0) / g.cell - 0.5));
   var i1 = Math.min(g.nx - 1, Math.floor((tx + rr - g.x0) / g.cell - 0.5));
   var j0 = Math.max(0, Math.ceil((ty - rr - g.y0) / g.cell - 0.5));
@@ -386,19 +385,29 @@ function markCover(g, cov, x, y, r) {
   return added;
 }
 
-function insideFraction(reg, x, y, r) {
-  var tx = (x - fit.ox) / fit.s, ty = (y - fit.oy) / fit.s, rt = 0.6 * r / fit.s, n = 0, k, a;
-  if (pctx.isPointInPath(reg.path, tx, ty)) n++;
-  for (k = 0; k < 8; k++) {
-    a = k * Math.PI / 4;
-    if (pctx.isPointInPath(reg.path, tx + Math.cos(a) * rt, ty + Math.sin(a) * rt)) n++;
+// true when the stamp's coverage disc holds at least one cell of the region. Same disc
+// and same grid as markCover, so a stamp that can add coverage always counts for the score.
+function reaches(g, x, y, r) {
+  var tx = (x - fit.ox) / fit.s, ty = (y - fit.oy) / fit.s, rr = 0.65 * r / fit.s;
+  var i0 = Math.max(0, Math.ceil((tx - rr - g.x0) / g.cell - 0.5));
+  var i1 = Math.min(g.nx - 1, Math.floor((tx + rr - g.x0) / g.cell - 0.5));
+  var j0 = Math.max(0, Math.ceil((ty - rr - g.y0) / g.cell - 0.5));
+  var j1 = Math.min(g.ny - 1, Math.floor((ty + rr - g.y0) / g.cell - 0.5));
+  var rr2 = rr * rr, i, j, dx, dy;
+  for (j = j0; j <= j1; j++) {
+    dy = g.y0 + (j + 0.5) * g.cell - ty;
+    for (i = i0; i <= i1; i++) {
+      if (!g.inside[j * g.nx + i]) continue;
+      dx = g.x0 + (i + 0.5) * g.cell - tx;
+      if (dx * dx + dy * dy <= rr2) return true;
+    }
   }
-  return n / 9;
+  return false;
 }
 
 function stepAccuracy(i) {
   var a = run.acc[i];
-  return a && a.tot > 0 ? a.inside / a.tot : 0;
+  return a && a.tot > 0 ? a.ok / a.tot : 0;
 }
 
 /* ---------- card UI ---------- */
@@ -498,7 +507,7 @@ function setupStep() {
   var reg = run.lesson.regions[run.idx], g = getGrid(reg);
   run.cov[run.idx] = new Uint8Array(g.nx * g.ny);
   run.covN[run.idx] = 0;
-  run.acc[run.idx] = { inside: 0, tot: 0 };
+  run.acc[run.idx] = { ok: 0, tot: 0 };
   run.flash = false;
   shownHint = ''; pendHint = ''; hintT = 0; lastStampT = 0; lastBarW = '';
   renderCard();
@@ -537,13 +546,12 @@ function goNext() {
 }
 
 function finishRun() {
-  var sum = 0, n = 0, i;
+  var sum = 0, n = run.lesson.regions.length, i;
   run.done = true; run.flash = false; run.waitBreath = false; run.t1 = performance.now();
   for (i = 0; i < run.lesson.regions.length; i++) {
-    if (run.lesson.regions[i].background) continue;
-    sum += stepAccuracy(i); n++;
+    sum += stepAccuracy(i);
   }
-  run.score = Math.round(100 * (n ? sum / n : 1));
+  run.score = Math.round(100 * sum / n);
   renderCard();
   relayout();
   showResult();
@@ -563,22 +571,39 @@ function completeStep() {
 }
 
 /* ---------- hooks ---------- */
+var clipCache = { run: null, idx: -1, s: 0, ox: 0, oy: 0, path: null };
+function currentClip() {
+  if (!run || run.done) return null;
+  var c = clipCache;
+  if (c.path && c.run === run && c.idx === run.idx && c.s === fit.s && c.ox === fit.ox && c.oy === fit.oy) return c.path;
+  var reg = run.lesson.regions[run.idx];
+  if (!reg) return null;
+  var p = null;
+  try {
+    p = new Path2D();
+    p.addPath(reg.path, new DOMMatrix([fit.s, 0, 0, fit.s, fit.ox, fit.oy]));
+  } catch (err) { p = null; }
+  clipCache = { run: run, idx: run.idx, s: fit.s, ox: fit.ox, oy: fit.oy, path: p };
+  return p;
+}
+
 function onStamp(x, y, r, colorKey, L) {
   dirty = true;
   if (run) run.stamped = true;
   if (!run || run.done || run.flash || modalOpen()) return;
   var reg = run.lesson.regions[run.idx], b = BANDS[reg.band], now = performance.now();
   lastStampT = now;
-  if (!reg.background) {
-    var a = run.acc[run.idx], w = r * r;
-    a.inside += w * insideFraction(reg, x, y, r);
-    a.tot += w;
+  // score = voice control: share of stamps near the shape with the right color AND loudness
+  var g = getGrid(reg);
+  if (reaches(g, x, y, r)) {
+    var a = run.acc[run.idx];
+    a.tot++;
+    if (colorKey === reg.color && L >= b.min && L <= b.max) a.ok++;
   }
   if (colorKey !== reg.color) { pendHint = 'say'; return; }
   if (L < b.min) { pendHint = 'louder'; return; }
   if (L > b.max) { pendHint = 'quieter'; return; }
   pendHint = '';
-  var g = getGrid(reg);
   var added = markCover(g, run.cov[run.idx], x, y, r);
   if (added) { run.covN[run.idx] += added; renderBar(); }
   if (g.total && run.covN[run.idx] / g.total >= COVER_TARGET) completeStep();
@@ -616,8 +641,14 @@ VP.hooks.resize = function (w, h, d) {
 };
 VP.hooks.gate = function () {
   if (modalOpen()) return false;
-  if (run && (run.flash || run.waitBreath)) return false;
+  if (run && (run.done || run.flash || run.waitBreath)) return false;
+  if (run && !currentClip()) return false;   // never paint unclipped during a lesson
   return true;
+};
+// Clip painting to the current step's region (screen CSS px). Same fill rule as outline/hit-testing (nonzero).
+VP.hooks.clip = function (ctx) {
+  var p = currentClip();
+  if (p) ctx.clip(p);
 };
 VP.hooks.clear = function () {
   dirty = false;
@@ -725,9 +756,9 @@ function renderResult() {
   dlg.appendChild(el('div', 'lp-score', run.score + '%'));
   var ul = el('ul', 'lp-list');
   run.lesson.regions.forEach(function (reg, i) {
-    var li = el('li', reg.background ? 'bg' : '');
-    li.appendChild(el('span', '', (i + 1) + '. ' + pick(reg.label) + (reg.background ? ' (' + tr('flood') + ')' : '')));
-    li.appendChild(el('span', '', reg.background ? '—' : Math.round(100 * stepAccuracy(i)) + '%'));
+    var li = el('li');
+    li.appendChild(el('span', '', (i + 1) + '. ' + pick(reg.label)));
+    li.appendChild(el('span', '', Math.round(100 * stepAccuracy(i)) + '%'));
     ul.appendChild(li);
   });
   var tli = el('li');
@@ -800,9 +831,8 @@ window.voicePaintLessons = {
   getState: function () {
     if (!run) return { active: null, step: 0, coverage: 0, accuracy: 0, done: false };
     if (run.done) return { active: run.lesson.id, step: run.lesson.regions.length, coverage: 1, accuracy: run.score / 100, done: true, score: run.score };
-    var reg = run.lesson.regions[run.idx];
     return { active: run.lesson.id, step: run.idx, coverage: coverageNow(),
-             accuracy: reg.background ? 1 : stepAccuracy(run.idx), done: false, flash: run.flash };
+             accuracy: stepAccuracy(run.idx), done: false, flash: run.flash };
   },
   regionPointsScreen: function (stepIndex, n) {
     if (!run) return [];

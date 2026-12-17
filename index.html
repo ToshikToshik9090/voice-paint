@@ -256,7 +256,7 @@ var st = {
 };
 var dpr = 1, W = 0, H = 0, bw = 0, bh = 0;
 // Extension points for lessons.js. A throwing hook must never break painting.
-var hooks = { start: null, stamp: null, frame: null, resize: null, clear: null, lang: null, overlay: null, gate: null };
+var hooks = { start: null, stamp: null, frame: null, resize: null, clear: null, lang: null, overlay: null, gate: null, clip: null };
 function callHook(name, a, b, c, d, e) {
   var fn = hooks[name];
   if (typeof fn !== 'function') return undefined;
@@ -818,6 +818,7 @@ function frame(t) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.globalAlpha = 1;
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip(); // never paint outside the visible viewport
+    callHook('clip', ctx); // lessons.js may narrow the clip further (CSS px transform, must be left unchanged)
     var spacing = Math.max(1, eff * 0.25);
     var n = moved < 0.5 ? 1 : Math.min(40, Math.ceil(moved / spacing));
     var aScale = clamp(dt * 60, 0.5, 2);
