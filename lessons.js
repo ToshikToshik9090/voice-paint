@@ -6,7 +6,7 @@ if (!VP || !VP.hooks) return;
 
 /* ---------- constants ---------- */
 var COVER_TARGET = 0.94;   // coverage that completes a step (paint is clipped to the region, so a near-full cover is cheap)
-var GRID_LONG = 48;        // cells on the longer side of a region's bounding box
+var GRID_CELL = 7.5;       // coverage cell size in template units (about 7 px on a 900 px template: finer than the thinnest pen's inked core)
 var FLASH_MS = 700;        // "Done" feedback time
 var HINT_MS = 250;         // min time between hint changes
 var BANDS = {
@@ -19,18 +19,18 @@ var INK = 'rgba(31,28,24,0.85)';
 /* ---------- strings ---------- */
 var S = {
   en: {
-    lessons: 'Lessons', pickerTitle: 'Choose a lesson', pickerSub: 'Say the color, match the loudness, fill the shape.',
+    lessons: 'Lessons', pickerTitle: 'Choose a lesson', pickerSub: 'The color switches by itself. Match the loudness and fill the shape.',
     free: 'Free paint', freeSub: 'No template, just paint',
-    step: 'Step {i} of {n}', say: 'Say «{c}» and {v}', hintSay: 'Say «{c}»', louder: 'Louder', quieter: 'Quieter', breath: 'Take a breath, then the next color',
+    step: 'Step {i} of {n}', say: '{c}: {v}', hintSay: 'Say «{c}»', louder: 'Louder', quieter: 'Quieter', breath: 'Take a breath, then the next color',
     done: 'Done', skip: 'Skip', exit: 'Exit', results: 'Results',
     complete: 'Lesson complete', score: 'Score', time: 'Time', again: 'Again', other: 'Other lesson',
     note: 'Save PNG saves the picture together with the outline.', clearWarn: 'Starting a lesson clears the canvas.',
     stepsOne: 'step', stepsMany: 'steps'
   },
   ru: {
-    lessons: 'Уроки', pickerTitle: 'Выбери урок', pickerSub: 'Скажи цвет, попади в громкость, закрась фигуру.',
+    lessons: 'Уроки', pickerTitle: 'Выбери урок', pickerSub: 'Цвет переключается сам. Попади в громкость и закрась фигуру.',
     free: 'Свободное рисование', freeSub: 'Без шаблона, просто рисуй',
-    step: 'Шаг {i} из {n}', say: 'Скажи «{c}» и {v}', hintSay: 'Скажи «{c}»', louder: 'Громче', quieter: 'Тише', breath: 'Вдохни, потом следующий цвет',
+    step: 'Шаг {i} из {n}', say: '{c}: {v}', hintSay: 'Скажи «{c}»', louder: 'Громче', quieter: 'Тише', breath: 'Вдохни, потом следующий цвет',
     done: 'Готово', skip: 'Пропустить', exit: 'Выйти', results: 'Итоги',
     complete: 'Урок пройден', score: 'Точность', time: 'Время', again: 'Ещё раз', other: 'Другой урок',
     note: 'Кнопка «Сохранить PNG» сохранит картинку вместе с контуром.', clearWarn: 'Урок начинается с чистого листа: текущий рисунок сотрётся.'
@@ -171,6 +171,7 @@ function el(tag, cls, text) {
 function tr(k) { return S[lang][k]; }
 function fmt(str, o) { return str.replace(/\{(\w+)\}/g, function (m, k) { return o[k]; }); }
 function pick(o) { return o[lang]; }
+function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 function stepsWord(n) {
   if (lang === 'en') return n + ' ' + (n === 1 ? S.en.stepsOne : S.en.stepsMany);
   var a = n % 10, b = n % 100;
@@ -317,7 +318,8 @@ function computeFit() {
     if (b2 - a >= 200) { y0 = a; y1 = b2; x0 = 12; x1 = w - 12; }
     else if (b - a >= 200) { y0 = a; y1 = b; x0 = 12; x1 = w - 12; }
   }
-  var side = Math.max(50, Math.min(x1 - x0, y1 - y0));
+  // Capped at 900 px: beyond that a coverage cell would outgrow the thinnest pen's inked core.
+  var side = Math.max(50, Math.min(x1 - x0, y1 - y0, 900));
   fit.s = side / 1000;
   fit.ox = x0 + ((x1 - x0) - side) / 2;
   fit.oy = y0 + ((y1 - y0) - side) / 2;
@@ -354,7 +356,7 @@ function getGrid(reg) {
   if (maxX < minX) { minX = 0; minY = 0; maxX = 1000; maxY = 1000; }
   var x0 = Math.max(0, minX - STEP), y0 = Math.max(0, minY - STEP);
   var x1 = Math.min(1000, maxX + STEP), y1 = Math.min(1000, maxY + STEP);
-  var cell = Math.max(x1 - x0, y1 - y0) / GRID_LONG;
+  var cell = GRID_CELL;
   var nx = Math.ceil((x1 - x0) / cell), ny = Math.ceil((y1 - y0) / cell);
   var inside = new Uint8Array(nx * ny), total = 0, i, j;
   for (j = 0; j < ny; j++) {
@@ -366,8 +368,14 @@ function getGrid(reg) {
   return reg.grid;
 }
 
+// Radius (template units) within which a stamp counts cells as covered: the well-inked
+// core of the stamp. The grid is fine enough that this core spans a cell for every pen
+// size on normal screens; the half-diagonal floor only matters on templates wider than
+// about 900 px with the thinnest pen, and even there it stays inside the inked radius.
+function coverRadius(g, r) { return Math.max(0.65 * r / fit.s, 0.75 * g.cell); }
+
 function markCover(g, cov, x, y, r) {
-  var tx = (x - fit.ox) / fit.s, ty = (y - fit.oy) / fit.s, rr = 0.65 * r / fit.s;   // only the well-inked core of a stamp counts as covered
+  var tx = (x - fit.ox) / fit.s, ty = (y - fit.oy) / fit.s, rr = coverRadius(g, r);
   var i0 = Math.max(0, Math.ceil((tx - rr - g.x0) / g.cell - 0.5));
   var i1 = Math.min(g.nx - 1, Math.floor((tx + rr - g.x0) / g.cell - 0.5));
   var j0 = Math.max(0, Math.ceil((ty - rr - g.y0) / g.cell - 0.5));
@@ -388,7 +396,7 @@ function markCover(g, cov, x, y, r) {
 // true when the stamp's coverage disc holds at least one cell of the region. Same disc
 // and same grid as markCover, so a stamp that can add coverage always counts for the score.
 function reaches(g, x, y, r) {
-  var tx = (x - fit.ox) / fit.s, ty = (y - fit.oy) / fit.s, rr = 0.65 * r / fit.s;
+  var tx = (x - fit.ox) / fit.s, ty = (y - fit.oy) / fit.s, rr = coverRadius(g, r);
   var i0 = Math.max(0, Math.ceil((tx - rr - g.x0) / g.cell - 0.5));
   var i1 = Math.min(g.nx - 1, Math.floor((tx + rr - g.x0) / g.cell - 0.5));
   var j0 = Math.max(0, Math.ceil((ty - rr - g.y0) / g.cell - 0.5));
@@ -488,7 +496,7 @@ function renderCard() {
   cSw.style.display = '';
   cSw.style.background = VP.colorCss(reg.color, 0.8) || '#888';
   if (run.flash) cTxt.textContent = tr('done');
-  else cTxt.textContent = fmt(tr('say'), { c: COLOR_WORD[lang][reg.color], v: VERB[lang][reg.band] });
+  else cTxt.textContent = fmt(tr('say'), { c: cap(COLOR_WORD[lang][reg.color]), v: VERB[lang][reg.band] });
   cHint.textContent = run.flash ? '' : hintText(shownHint);
   var b = BANDS[reg.band];
   band.style.display = 'block';
@@ -510,6 +518,9 @@ function setupStep() {
   run.acc[run.idx] = { ok: 0, tot: 0 };
   run.flash = false;
   shownHint = ''; pendHint = ''; hintT = 0; lastStampT = 0; lastBarW = '';
+  // Every path that starts a step (run start, Clear/Again restart, next, Skip) goes through here:
+  // the brush takes the step's color and pitch mode goes off, as if the user had picked it.
+  VP.setColor(reg.color, true);
   renderCard();
   if (!g.total) completeStep();   // nothing to cover: treat as done
 }
